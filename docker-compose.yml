@@ -1,0 +1,48 @@
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: snapstudio-mongodb
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: snapstudio
+    volumes:
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - snapstudio-network
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: snapstudio-backend
+    ports:
+      - "8001:8001"
+    environment:
+      MONGO_URL: mongodb://mongodb:27017/drip-feed-app
+      DB_NAME: snapstudio
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY:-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}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-prod}
+      STABILITY_API_KEY: ${STABILITY_API_KEY:-sk-BBJucNfbwj08CseWJF2ukTk93f2QGjcicUzhsE2eQdkMsdvB}
+      BACKEND_URL: http://backend:8001
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - ./static:/app/static
+    networks:
+      - snapstudio-network
+
+volumes:
+  mongodb_data:
+  mongodb_config:
+
+networks:
+  snapstudio-network:
+    driver: bridge
