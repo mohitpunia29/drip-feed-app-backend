@@ -11,9 +11,6 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy environment file
-COPY .env .
-
 # Copy application code
 COPY server.py .
 COPY static/ static/
