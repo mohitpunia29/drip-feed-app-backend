@@ -61,11 +61,24 @@ def iso(dt: datetime) -> str:
 # ------------------------------------------------------------------
 # Models
 # ------------------------------------------------------------------
+class RequestOtpIn(BaseModel):
+    email: EmailStr
+    phone: str = Field(min_length=10, max_length=15)
+
+
+class VerifyOtpIn(BaseModel):
+    email: EmailStr
+    phone: str
+    otp: str = Field(min_length=4, max_length=6)
+
+
 class SignupIn(BaseModel):
     email: EmailStr
+    phone: str
     password: str = Field(min_length=6)
     username: str = Field(min_length=2, max_length=30)
     name: str = Field(min_length=1, max_length=60)
+    otp_verified: bool = True  # Must be verified before signup
 
 
 class LoginIn(BaseModel):
@@ -73,9 +86,14 @@ class LoginIn(BaseModel):
     password: str
 
 
+class GoogleAuthIn(BaseModel):
+    id_token: str
+
+
 class UserPublic(BaseModel):
     id: str
     email: str
+    phone: str
     username: str
     name: str
     bio: Optional[str] = ""
@@ -86,6 +104,11 @@ class UserPublic(BaseModel):
 class AuthOut(BaseModel):
     token: str
     user: UserPublic
+
+
+class OtpResponseOut(BaseModel):
+    message: str
+    expires_in: int
 
 
 class PostCreateIn(BaseModel):
@@ -183,6 +206,68 @@ def create_token(user_id: str) -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
+def generate_otp() -> str:
+    """Generate a 6-digit OTP"""
+    import random
+    return str(random.randint(100000, 999999))
+
+
+async def send_otp(email: str, phone: str, otp: str) -> bool:
+    """Send OTP via email (SMS integration would go here)"""
+    try:
+        # For now, we'll store OTP in a temporary collection
+        # In production, integrate with Twilio or similar for SMS
+        otp_record = {
+            "email": email.lower().strip(),
+            "phone": phone.strip(),
+            "otp": otp,
+            "created_at": now_utc(),
+            "expires_at": now_utc() + timedelta(minutes=10),
+            "verified": False,
+        }
+        await db.otp_requests.replace_one(
+            {"email": email.lower().strip(), "phone": phone.strip()},
+            otp_record,
+            upsert=True
+        )
+        # In production, send via SMS: twillio_client.messages.create(to=phone, from_=TWILIO_NUMBER, body=f"Your OTP: {otp}")
+        logger.info(f"OTP sent to {email}: {otp}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to send OTP: {e}")
+        return False
+
+
+async def verify_otp(email: str, phone: str, otp: str) -> bool:
+    """Verify OTP and mark as verified"""
+    try:
+        otp_record = await db.otp_requests.find_one({
+            "email": email.lower().strip(),
+            "phone": phone.strip(),
+        })
+
+        if not otp_record:
+            return False
+
+        # Check if OTP expired
+        if otp_record["expires_at"] < now_utc():
+            return False
+
+        # Check if OTP matches
+        if otp_record["otp"] != otp:
+            return False
+
+        # Mark as verified
+        await db.otp_requests.update_one(
+            {"email": email.lower().strip(), "phone": phone.strip()},
+            {"$set": {"verified": True}}
+        )
+        return True
+    except Exception as e:
+        logger.error(f"OTP verification failed: {e}")
+        return False
+
+
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ) -> dict:
@@ -203,6 +288,7 @@ def user_public(u: dict) -> UserPublic:
     return UserPublic(
         id=u["id"],
         email=u["email"],
+        phone=u.get("phone", ""),
         username=u["username"],
         name=u["name"],
         bio=u.get("bio", ""),
@@ -474,17 +560,70 @@ async def root():
     return {"service": "SnapStudio API", "status": "ok"}
 
 
+# ------------------------------------------------------------------
+# Routes - Authentication
+# ------------------------------------------------------------------
+@api_router.post("/auth/request-otp", response_model=OtpResponseOut)
+async def request_otp(body: RequestOtpIn):
+    """Request OTP for phone verification"""
+    email = body.email.lower().strip()
+    phone = body.phone.strip()
+
+    # Check if email or phone already exists
+    existing = await db.users.find_one({"$or": [{"email": email}, {"phone": phone}]})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email or phone number already registered")
+
+    # Generate and send OTP
+    otp = generate_otp()
+    success = await send_otp(email, phone, otp)
+
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to send OTP")
+
+    return OtpResponseOut(message="OTP sent successfully", expires_in=600)
+
+
+@api_router.post("/auth/verify-otp", response_model=dict)
+async def verify_otp_endpoint(body: VerifyOtpIn):
+    """Verify OTP"""
+    email = body.email.lower().strip()
+    phone = body.phone.strip()
+    otp = body.otp.strip()
+
+    verified = await verify_otp(email, phone, otp)
+    if not verified:
+        raise HTTPException(status_code=400, detail="Invalid or expired OTP")
+
+    return {"message": "OTP verified successfully", "verified": True}
+
+
 @api_router.post("/auth/signup", response_model=AuthOut)
 async def signup(body: SignupIn):
+    """Create account with verified phone and email"""
     email = body.email.lower().strip()
+    phone = body.phone.strip()
     username = body.username.strip().lower()
-    existing = await db.users.find_one({"$or": [{"email": email}, {"username": username}]})
+
+    # Check if OTP was verified
+    otp_record = await db.otp_requests.find_one({
+        "email": email,
+        "phone": phone,
+        "verified": True
+    })
+    if not otp_record:
+        raise HTTPException(status_code=400, detail="Phone not verified. Please verify OTP first")
+
+    # Check if email or phone already exists
+    existing = await db.users.find_one({"$or": [{"email": email}, {"phone": phone}, {"username": username}]})
     if existing:
-        raise HTTPException(status_code=400, detail="Email or username already in use")
+        raise HTTPException(status_code=400, detail="Email, phone, or username already in use")
+
     user_id = str(uuid.uuid4())
     doc = {
         "id": user_id,
         "email": email,
+        "phone": phone,
         "username": username,
         "name": body.name.strip(),
         "password_hash": hash_password(body.password),
@@ -493,6 +632,10 @@ async def signup(body: SignupIn):
         "created_at": iso(now_utc()),
     }
     await db.users.insert_one(doc)
+
+    # Clean up OTP record
+    await db.otp_requests.delete_one({"email": email, "phone": phone})
+
     return AuthOut(token=create_token(user_id), user=user_public(doc))
 
 
