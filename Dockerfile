@@ -21,7 +21,5 @@ RUN mkdir -p static/images
 # Expose port
 EXPOSE 8001
 
-# Start the application with environment variable logging
-CMD sh -c 'echo "=== Environment Variables ===" && \
-    echo "=== Starting Application ===" && \
-    uvicorn server:app --host 0.0.0.0 --port 8001'
+# Start the application
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8001"]
