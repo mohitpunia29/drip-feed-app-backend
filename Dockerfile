@@ -26,6 +26,5 @@ EXPOSE 8001
 
 # Start the application with environment variable logging
 CMD sh -c 'echo "=== Environment Variables ===" && \
-    env | grep -E "^(MONGO_URL|DB_NAME|JWT_SECRET|JWT_ALGORITHM|BACKEND_URL|CLAUDE_API_KEY|STABILITY_API_KEY)=" && \
     echo "=== Starting Application ===" && \
     uvicorn server:app --host 0.0.0.0 --port 8001'
