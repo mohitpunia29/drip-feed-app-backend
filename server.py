@@ -217,6 +217,39 @@ def generate_otp() -> str:
     return str(random.randint(100000, 999999))
 
 
+def _send_email_sync(gmail_email: str, gmail_password: str, to_email: str, otp: str) -> bool:
+    """Synchronous email sending (runs in thread pool)"""
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = gmail_email
+        msg["To"] = to_email
+        msg["Subject"] = "Your OTP for Account Verification"
+
+        body = f"""Hello,
+
+Your One-Time Password (OTP) for account verification is:
+
+{otp}
+
+This OTP is valid for 10 minutes. If you didn't request this code, please ignore this email.
+
+Best regards,
+SnapStudio Team"""
+
+        msg.attach(MIMEText(body, "plain"))
+
+        server = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10)
+        server.login(gmail_email, gmail_password)
+        server.send_message(msg)
+        server.quit()
+
+        logger.info(f"OTP email sent to {to_email}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to send OTP email: {e}")
+        return False
+
+
 async def send_otp(email: str, phone: str, otp: str) -> bool:
     """Send OTP via email and store in database"""
     try:
@@ -234,37 +267,10 @@ async def send_otp(email: str, phone: str, otp: str) -> bool:
             upsert=True
         )
 
-        # Send email via Gmail SMTP
+        # Send email in background thread to not block async loop
         if GMAIL_EMAIL and GMAIL_APP_PASSWORD:
-            try:
-                msg = MIMEMultipart()
-                msg["From"] = GMAIL_EMAIL
-                msg["To"] = email
-                msg["Subject"] = "Your OTP for Account Verification"
-
-                body = f"""
-Hello,
-
-Your One-Time Password (OTP) for account verification is:
-
-{otp}
-
-This OTP is valid for 10 minutes. If you didn't request this code, please ignore this email.
-
-Best regards,
-SnapStudio Team
-                """
-
-                msg.attach(MIMEText(body, "plain"))
-
-                server = smtplib.SMTP_SSL("smtp.gmail.com", 465)
-                server.login(GMAIL_EMAIL, GMAIL_APP_PASSWORD)
-                server.send_message(msg)
-                server.quit()
-
-                logger.info(f"OTP email sent to {email}")
-            except Exception as e:
-                logger.error(f"Failed to send OTP email: {e}")
+            import asyncio
+            asyncio.create_task(_send_email_in_background(email, otp))
         else:
             logger.warning("Gmail credentials not configured, OTP not sent via email")
 
@@ -273,6 +279,15 @@ SnapStudio Team
     except Exception as e:
         logger.error(f"Failed to create OTP: {e}")
         return False
+
+
+async def _send_email_in_background(email: str, otp: str):
+    """Send email in background without blocking"""
+    import asyncio
+    try:
+        await asyncio.to_thread(_send_email_sync, GMAIL_EMAIL, GMAIL_APP_PASSWORD, email, otp)
+    except Exception as e:
+        logger.error(f"Background email send failed: {e}")
 
 
 async def verify_otp(email: str, phone: str, otp: str) -> dict:
