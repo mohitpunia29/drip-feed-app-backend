@@ -238,10 +238,19 @@ SnapStudio Team"""
 
         msg.attach(MIMEText(body, "plain"))
 
-        server = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10)
-        server.login(gmail_email, gmail_password)
-        server.send_message(msg)
-        server.quit()
+        # Try port 587 first (STARTTLS), fall back to 465 (SSL)
+        try:
+            server = smtplib.SMTP("smtp.gmail.com", 587, timeout=10)
+            server.starttls()
+            server.login(gmail_email, gmail_password)
+            server.send_message(msg)
+            server.quit()
+        except Exception as e1:
+            logger.warning(f"Port 587 failed, trying 465: {e1}")
+            server = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10)
+            server.login(gmail_email, gmail_password)
+            server.send_message(msg)
+            server.quit()
 
         logger.info(f"OTP email sent to {to_email}")
         return True
