@@ -238,8 +238,8 @@ async def send_otp(email: str, phone: str, otp: str) -> bool:
         return False
 
 
-async def verify_otp(email: str, phone: str, otp: str) -> bool:
-    """Verify OTP and mark as verified"""
+async def verify_otp(email: str, phone: str, otp: str) -> dict:
+    """Verify OTP and mark as verified. Returns dict with status and details."""
     try:
         otp_record = await db.otp_requests.find_one({
             "email": email.lower().strip(),
@@ -247,29 +247,37 @@ async def verify_otp(email: str, phone: str, otp: str) -> bool:
         })
 
         if not otp_record:
-            return False
+            logger.warning(f"OTP record not found for {email}/{phone}")
+            return {"verified": False, "reason": "record_not_found"}
 
         # Check if OTP expired
         expires_at = otp_record["expires_at"]
         if isinstance(expires_at, str):
             from datetime import datetime as dt
             expires_at = dt.fromisoformat(expires_at)
-        if expires_at < now_utc():
-            return False
+
+        current_time = now_utc()
+        logger.info(f"Checking OTP expiration: expires_at={expires_at}, now={current_time}")
+
+        if expires_at < current_time:
+            logger.warning(f"OTP expired for {email}/{phone}")
+            return {"verified": False, "reason": "otp_expired"}
 
         # Check if OTP matches
         if otp_record["otp"] != otp:
-            return False
+            logger.warning(f"OTP mismatch for {email}/{phone}. Got: {otp}, Expected: {otp_record['otp']}")
+            return {"verified": False, "reason": "otp_mismatch"}
 
         # Mark as verified
         await db.otp_requests.update_one(
             {"email": email.lower().strip(), "phone": phone.strip()},
             {"$set": {"verified": True}}
         )
-        return True
+        logger.info(f"OTP verified successfully for {email}/{phone}")
+        return {"verified": True, "reason": "success"}
     except Exception as e:
         logger.error(f"OTP verification failed: {e}")
-        return False
+        return {"verified": False, "reason": "error"}
 
 
 async def get_current_user(
@@ -595,8 +603,8 @@ async def verify_otp_endpoint(body: VerifyOtpIn):
     phone = body.phone.strip()
     otp = body.otp.strip()
 
-    verified = await verify_otp(email, phone, otp)
-    if not verified:
+    result = await verify_otp(email, phone, otp)
+    if not result.get("verified"):
         raise HTTPException(status_code=400, detail="Invalid or expired OTP")
 
     return {"message": "OTP verified successfully", "verified": True}
