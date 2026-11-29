@@ -256,6 +256,12 @@ async def verify_otp(email: str, phone: str, otp: str) -> dict:
             from datetime import datetime as dt
             expires_at = dt.fromisoformat(expires_at)
 
+        # Ensure expires_at is timezone-aware (UTC)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        elif expires_at.tzinfo != timezone.utc:
+            expires_at = expires_at.astimezone(timezone.utc)
+
         current_time = now_utc()
         logger.info(f"Checking OTP expiration: expires_at={expires_at}, now={current_time}")
 
