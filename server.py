@@ -41,8 +41,7 @@ JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret")
 JWT_ALGORITHM = os.environ.get("JWT_ALGORITHM", "HS256")
 JWT_EXPIRES_DAYS = 30
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8001")
-GMAIL_EMAIL = os.environ.get("GMAIL_EMAIL", "")
-GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "")
+SENDGRID_API_KEY = os.environ.get("SENDGRID_API_KEY", "")
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -217,15 +216,17 @@ def generate_otp() -> str:
     return str(random.randint(100000, 999999))
 
 
-def _send_email_sync(gmail_email: str, gmail_password: str, to_email: str, otp: str) -> bool:
-    """Synchronous email sending (runs in thread pool)"""
+def _send_email_sync(sendgrid_key: str, to_email: str, otp: str) -> bool:
+    """Send email via SendGrid API (runs in thread pool)"""
     try:
-        msg = MIMEMultipart()
-        msg["From"] = gmail_email
-        msg["To"] = to_email
-        msg["Subject"] = "Your OTP for Account Verification"
+        from sendgrid import SendGridAPIClient
+        from sendgrid.helpers.mail import Mail
 
-        body = f"""Hello,
+        message = Mail(
+            from_email="noreply@snapstudio.app",
+            to_emails=to_email,
+            subject="Your OTP for Account Verification",
+            plain_text_content=f"""Hello,
 
 Your One-Time Password (OTP) for account verification is:
 
@@ -234,26 +235,14 @@ Your One-Time Password (OTP) for account verification is:
 This OTP is valid for 10 minutes. If you didn't request this code, please ignore this email.
 
 Best regards,
-SnapStudio Team"""
+SnapStudio Team""",
+        )
 
-        msg.attach(MIMEText(body, "plain"))
+        sg = SendGridAPIClient(sendgrid_key)
+        response = sg.send(message)
 
-        # Try port 587 first (STARTTLS), fall back to 465 (SSL)
-        try:
-            server = smtplib.SMTP("smtp.gmail.com", 587, timeout=10)
-            server.starttls()
-            server.login(gmail_email, gmail_password)
-            server.send_message(msg)
-            server.quit()
-        except Exception as e1:
-            logger.warning(f"Port 587 failed, trying 465: {e1}")
-            server = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10)
-            server.login(gmail_email, gmail_password)
-            server.send_message(msg)
-            server.quit()
-
-        logger.info(f"OTP email sent to {to_email}")
-        return True
+        logger.info(f"OTP email sent to {to_email} (status: {response.status_code})")
+        return response.status_code == 202
     except Exception as e:
         logger.error(f"Failed to send OTP email: {e}")
         return False
@@ -277,11 +266,11 @@ async def send_otp(email: str, phone: str, otp: str) -> bool:
         )
 
         # Send email in background thread to not block async loop
-        if GMAIL_EMAIL and GMAIL_APP_PASSWORD:
+        if SENDGRID_API_KEY:
             import asyncio
             asyncio.create_task(_send_email_in_background(email, otp))
         else:
-            logger.warning("Gmail credentials not configured, OTP not sent via email")
+            logger.warning("SendGrid API key not configured, OTP not sent via email")
 
         logger.info(f"OTP created for {email}: {otp}")
         return True
@@ -294,7 +283,7 @@ async def _send_email_in_background(email: str, otp: str):
     """Send email in background without blocking"""
     import asyncio
     try:
-        await asyncio.to_thread(_send_email_sync, GMAIL_EMAIL, GMAIL_APP_PASSWORD, email, otp)
+        await asyncio.to_thread(_send_email_sync, SENDGRID_API_KEY, email, otp)
     except Exception as e:
         logger.error(f"Background email send failed: {e}")
 
