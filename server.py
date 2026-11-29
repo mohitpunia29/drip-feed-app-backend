@@ -250,7 +250,11 @@ async def verify_otp(email: str, phone: str, otp: str) -> bool:
             return False
 
         # Check if OTP expired
-        if otp_record["expires_at"] < now_utc():
+        expires_at = otp_record["expires_at"]
+        if isinstance(expires_at, str):
+            from datetime import datetime as dt
+            expires_at = dt.fromisoformat(expires_at)
+        if expires_at < now_utc():
             return False
 
         # Check if OTP matches
