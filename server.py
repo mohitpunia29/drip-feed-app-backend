@@ -3,10 +3,13 @@ import uuid
 import json
 import logging
 import base64
+import smtplib
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 from io import BytesIO
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from PIL import Image, ImageDraw, ImageFont
 import requests
 
@@ -38,6 +41,8 @@ JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret")
 JWT_ALGORITHM = os.environ.get("JWT_ALGORITHM", "HS256")
 JWT_EXPIRES_DAYS = 30
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8001")
+GMAIL_EMAIL = os.environ.get("GMAIL_EMAIL", "")
+GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "")
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -213,10 +218,8 @@ def generate_otp() -> str:
 
 
 async def send_otp(email: str, phone: str, otp: str) -> bool:
-    """Send OTP via email (SMS integration would go here)"""
+    """Send OTP via email and store in database"""
     try:
-        # For now, we'll store OTP in a temporary collection
-        # In production, integrate with Twilio or similar for SMS
         otp_record = {
             "email": email.lower().strip(),
             "phone": phone.strip(),
@@ -230,11 +233,45 @@ async def send_otp(email: str, phone: str, otp: str) -> bool:
             otp_record,
             upsert=True
         )
-        # In production, send via SMS: twillio_client.messages.create(to=phone, from_=TWILIO_NUMBER, body=f"Your OTP: {otp}")
-        logger.info(f"OTP sent to {email}: {otp}")
+
+        # Send email via Gmail SMTP
+        if GMAIL_EMAIL and GMAIL_APP_PASSWORD:
+            try:
+                msg = MIMEMultipart()
+                msg["From"] = GMAIL_EMAIL
+                msg["To"] = email
+                msg["Subject"] = "Your OTP for Account Verification"
+
+                body = f"""
+Hello,
+
+Your One-Time Password (OTP) for account verification is:
+
+{otp}
+
+This OTP is valid for 10 minutes. If you didn't request this code, please ignore this email.
+
+Best regards,
+SnapStudio Team
+                """
+
+                msg.attach(MIMEText(body, "plain"))
+
+                server = smtplib.SMTP_SSL("smtp.gmail.com", 465)
+                server.login(GMAIL_EMAIL, GMAIL_APP_PASSWORD)
+                server.send_message(msg)
+                server.quit()
+
+                logger.info(f"OTP email sent to {email}")
+            except Exception as e:
+                logger.error(f"Failed to send OTP email: {e}")
+        else:
+            logger.warning("Gmail credentials not configured, OTP not sent via email")
+
+        logger.info(f"OTP created for {email}: {otp}")
         return True
     except Exception as e:
-        logger.error(f"Failed to send OTP: {e}")
+        logger.error(f"Failed to create OTP: {e}")
         return False
 
 
