@@ -223,7 +223,7 @@ def _send_email_sync(sendgrid_key: str, to_email: str, otp: str) -> bool:
         from sendgrid.helpers.mail import Mail
 
         message = Mail(
-            from_email="noreply@snapstudio.app",
+            from_email="noreply@snapstudio.club",
             to_emails=to_email,
             subject="Your OTP for Account Verification",
             plain_text_content=f"""Hello,
