@@ -43,7 +43,7 @@ client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
 
 app = FastAPI(title="SnapStudio API")
-api_router = APIRouter()
+api_router = APIRouter(prefix="/api")
 bearer_scheme = HTTPBearer(auto_error=False)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
